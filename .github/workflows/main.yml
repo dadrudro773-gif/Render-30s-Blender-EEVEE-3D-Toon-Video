@@ -6,7 +6,7 @@ on:
       samples:
         description: "EEVEE Samples (8 = ultra-fast toon, 16 = crisp)"
         required: false
-        default: "8"
+        default: "12"
       resolution:
         description: "Output Resolution (1080p or 720p)"
         required: false
@@ -24,34 +24,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Auto-Unzip & Auto-Patch Shader Fix
-        run: |
-          if [ ! -f "scripts/render_eevee_chunk.py" ]; then
-            ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1)
-            if [ -z "$ZIP_FILE" ]; then
-              echo "ERROR: No .zip file found in repository root!"
-              exit 1
-            fi
-            unzip -oq "$ZIP_FILE" -d .
-          fi
-          python3 - << 'EOF'
-          import pathlib
-          p = pathlib.Path("scripts/render_eevee_chunk.py")
-          s = p.read_text(encoding="utf-8")
-          s = (
-              s.replace('mix_rim.inputs["Factor"].default_value = rim_strength', 'mix_rim.inputs[0].default_value = rim_strength')
-               .replace('mix_rim.inputs["B"].default_value = hex_to_rgba("#FFF5E0")', 'mix_rim.inputs[7].default_value = hex_to_rgba("#FFF5E0")')
-               .replace('nt.links.new(ramp.outputs["Color"], mix_rim.inputs["A"])', 'nt.links.new(ramp.outputs["Color"], mix_rim.inputs[6])')
-               .replace('nt.links.new(rim_ramp.outputs["Color"], mix_rim.inputs["Factor"])', 'nt.links.new(rim_ramp.outputs["Color"], mix_rim.inputs[0])')
-               .replace('nt.links.new(mix_rim.outputs["Result"], em.inputs["Color"])', 'nt.links.new(mix_rim.outputs[2], em.inputs["Color"])')
-               .replace('rim_ramp.color_ramp.elements[1].color = (1, 1, 1, 1)', 'rim_ramp.color_ramp.elements[1].color = (rim_strength, rim_strength, rim_strength, 1)')
-               .replace('scene.view_settings.look = "Medium High Contrast"', 'scene.view_settings.look = "None"')
-               .replace('scene.render.filepath = os.path.join(args.out, f"f_{f:04d}.png")', 'scene.render.filepath = os.path.abspath(os.path.join(args.out, f"f_{f:04d}.png"))')
-          )
-          p.write_text(s, encoding="utf-8")
-          EOF
-
-      - name: Install Blender & Mesa OpenGL (Zero Rate-Limit)
+      - name: Install Blender & Mesa OpenGL
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq blender xvfb xauth libgl1-mesa-dri libglx-mesa0 libegl1
@@ -60,7 +33,7 @@ jobs:
       - name: Render 36-Frame 3D Chunk in Blender EEVEE
         env:
           CHUNK_ID: ${{ matrix.chunk }}
-          SAMPLES: ${{ github.event.inputs.samples || '8' }}
+          SAMPLES: ${{ github.event.inputs.samples || '12' }}
           RES_MODE: ${{ github.event.inputs.resolution || '1080p' }}
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: "llvmpipe"
@@ -89,13 +62,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Auto-Unzip Studio Archive
-        run: |
-          if [ ! -f "audio/master_audio_30s.wav" ]; then
-            ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1)
-            unzip -oq "$ZIP_FILE" -d .
-          fi
-
       - name: Download All 20 Frame Chunks
         uses: actions/download-artifact@v4
         with:
@@ -123,4 +89,3 @@ jobs:
           name: FINAL-Blender-EEVEE-30s-Video
           path: final_output/
           retention-days: 14
-          
