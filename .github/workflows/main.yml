@@ -1,0 +1,116 @@
+name: Render 30s Blender EEVEE 3D-Toon Video
+
+on:
+  workflow_dispatch:
+    inputs:
+      samples:
+        description: "EEVEE Samples (16 = fast, 32 = crisp)"
+        required: false
+        default: "20"
+      resolution:
+        description: "Output Resolution (1080p or 720p)"
+        required: false
+        default: "1080p"
+
+jobs:
+  render_chunks:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: [0, 1, 2, 3, 4, 5]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Auto-Unzip Studio Archive
+        run: |
+          if [ ! -f "scripts/render_eevee_chunk.py" ]; then
+            ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1)
+            if [ -z "$ZIP_FILE" ]; then
+              echo "ERROR: No .zip file found in repository root!"
+              exit 1
+            fi
+            echo "Auto-unzipping: $ZIP_FILE"
+            unzip -oq "$ZIP_FILE" -d .
+          fi
+
+      - name: Install Blender 4.2 LTS & Headless Xvfb
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libglu1-mesa libxkbcommon0 libsm6 libice6 wget xz-utils
+          if [ ! -d "/opt/blender" ]; then
+            wget -q https://download.blender.org/release/Blender4.2/blender-4.2.3-linux-x64.tar.xz -O /tmp/blender.tar.xz
+            sudo mkdir -p /opt/blender
+            sudo tar -xf /tmp/blender.tar.xz -C /opt/blender --strip-components=1
+            rm -f /tmp/blender.tar.xz
+          fi
+          /opt/blender/blender --version
+
+      - name: Render 120-Frame 3D Chunk in Blender EEVEE
+        env:
+          CHUNK_ID: ${{ matrix.chunk }}
+          SAMPLES: ${{ github.event.inputs.samples || '20' }}
+          RES_MODE: ${{ github.event.inputs.resolution || '1080p' }}
+        run: |
+          mkdir -p out_frames
+          START_F=$((CHUNK_ID * 120))
+          END_F=$((START_F + 119))
+          echo "Rendering chunk $CHUNK_ID: frames $START_F..$END_F ($RES_MODE @ $SAMPLES samples)"
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" \
+            /opt/blender/blender --background --python scripts/render_eevee_chunk.py -- \
+            --start "$START_F" --end "$END_F" --samples "$SAMPLES" --res "$RES_MODE" --out out_frames
+
+      - name: Upload Rendered Frame Chunk
+        uses: actions/upload-artifact@v4
+        with:
+          name: frames-chunk-${{ matrix.chunk }}
+          path: out_frames/f_*.png
+          retention-days: 3
+
+  stitch_final_video:
+    needs: render_chunks
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Auto-Unzip Studio Archive
+        run: |
+          if [ ! -f "audio/master_audio_30s.wav" ]; then
+            ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1)
+            if [ -z "$ZIP_FILE" ]; then
+              echo "ERROR: No .zip file found in repository root!"
+              exit 1
+            fi
+            echo "Auto-unzipping: $ZIP_FILE"
+            unzip -oq "$ZIP_FILE" -d .
+          fi
+
+      - name: Download All 6 Frame Chunks
+        uses: actions/download-artifact@v4
+        with:
+          pattern: frames-chunk-*
+          path: all_frames
+          merge-multiple: true
+
+      - name: Install FFmpeg & Assemble 1080p MP4 + 1fps QA Contact Sheet
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          mkdir -p final_output
+          ffmpeg -y -framerate 24 -i all_frames/f_%04d.png \
+            -i audio/master_audio_30s.wav \
+            -c:v libx264 -preset medium -crf 18 -pix_fmt yuv420p \
+            -c:a aac -b:a 192k -shortest -movflags +faststart \
+            final_output/what_if_blender_eevee_30s_1080p.mp4
+          ffmpeg -y -i final_output/what_if_blender_eevee_30s_1080p.mp4 \
+            -vf "fps=1,scale=320:180,tile=6x5" -frames:v 1 -q:v 2 \
+            final_output/qa_contact_sheet_30s.jpg
+          ls -lh final_output/
+
+      - name: Upload Final 1080p MP4 & QA Sheet
+        uses: actions/upload-artifact@v4
+        with:
+          name: FINAL-Blender-EEVEE-30s-Video
+          path: final_output/
+          retention-days: 14
