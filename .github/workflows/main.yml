@@ -1,12 +1,12 @@
-name: Render 30s Blender EEVEE 3D-Toon Video
+name: Render 30s Blender EEVEE 3D-Toon Video (Fast 20x)
 
 on:
   workflow_dispatch:
     inputs:
       samples:
-        description: "EEVEE Samples (16 = fast, 32 = crisp)"
+        description: "EEVEE Samples (8 = ultra-fast toon, 16 = crisp)"
         required: false
-        default: "20"
+        default: "8"
       resolution:
         description: "Output Resolution (1080p or 720p)"
         required: false
@@ -17,8 +17,9 @@ jobs:
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
+      max-parallel: 20
       matrix:
-        chunk: [0, 1, 2, 3, 4, 5]
+        chunk: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -31,33 +32,38 @@ jobs:
               echo "ERROR: No .zip file found in repository root!"
               exit 1
             fi
-            echo "Auto-unzipping: $ZIP_FILE"
             unzip -oq "$ZIP_FILE" -d .
           fi
 
-      - name: Install Blender 4.2 LTS & Headless Xvfb
+      - name: Install Blender 3.6 LTS & Mesa Software OpenGL
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libglu1-mesa libxkbcommon0 libsm6 libice6 wget xz-utils
+          sudo apt-get install -y -qq \
+            xvfb xauth libgl1-mesa-dri libglx-mesa0 libegl1 \
+            libgl1 libglu1-mesa libxi6 libxxf86vm1 libxfixes3 libxrender1 \
+            libxkbcommon0 libsm6 libice6 libfontconfig1 wget xz-utils
           if [ ! -d "/opt/blender" ]; then
-            wget -q https://download.blender.org/release/Blender4.2/blender-4.2.3-linux-x64.tar.xz -O /tmp/blender.tar.xz
+            wget -q https://download.blender.org/release/Blender3.6/blender-3.6.23-linux-x64.tar.xz -O /tmp/blender.tar.xz
             sudo mkdir -p /opt/blender
             sudo tar -xf /tmp/blender.tar.xz -C /opt/blender --strip-components=1
             rm -f /tmp/blender.tar.xz
           fi
-          /opt/blender/blender --version
 
-      - name: Render 120-Frame 3D Chunk in Blender EEVEE
+      - name: Render 36-Frame 3D Chunk in Blender EEVEE
         env:
           CHUNK_ID: ${{ matrix.chunk }}
-          SAMPLES: ${{ github.event.inputs.samples || '20' }}
+          SAMPLES: ${{ github.event.inputs.samples || '8' }}
           RES_MODE: ${{ github.event.inputs.resolution || '1080p' }}
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: "llvmpipe"
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
         run: |
           mkdir -p out_frames
-          START_F=$((CHUNK_ID * 120))
-          END_F=$((START_F + 119))
-          echo "Rendering chunk $CHUNK_ID: frames $START_F..$END_F ($RES_MODE @ $SAMPLES samples)"
-          xvfb-run -a --server-args="-screen 0 1920x1080x24" \
+          START_F=$((CHUNK_ID * 36))
+          END_F=$((START_F + 35))
+          echo "Chunk $CHUNK_ID: frames $START_F..$END_F ($RES_MODE @ $SAMPLES samples)"
+          xvfb-run -a -s "-screen 0 1920x1080x24 +extension GLX +render -noreset" \
             /opt/blender/blender --background --python scripts/render_eevee_chunk.py -- \
             --start "$START_F" --end "$END_F" --samples "$SAMPLES" --res "$RES_MODE" --out out_frames
 
@@ -66,7 +72,7 @@ jobs:
         with:
           name: frames-chunk-${{ matrix.chunk }}
           path: out_frames/f_*.png
-          retention-days: 3
+          retention-days: 2
 
   stitch_final_video:
     needs: render_chunks
@@ -79,28 +85,23 @@ jobs:
         run: |
           if [ ! -f "audio/master_audio_30s.wav" ]; then
             ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1)
-            if [ -z "$ZIP_FILE" ]; then
-              echo "ERROR: No .zip file found in repository root!"
-              exit 1
-            fi
-            echo "Auto-unzipping: $ZIP_FILE"
             unzip -oq "$ZIP_FILE" -d .
           fi
 
-      - name: Download All 6 Frame Chunks
+      - name: Download All 20 Frame Chunks
         uses: actions/download-artifact@v4
         with:
           pattern: frames-chunk-*
           path: all_frames
           merge-multiple: true
 
-      - name: Install FFmpeg & Assemble 1080p MP4 + 1fps QA Contact Sheet
+      - name: Install FFmpeg & Assemble 1080p MP4 + QA Sheet
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
           mkdir -p final_output
           ffmpeg -y -framerate 24 -i all_frames/f_%04d.png \
             -i audio/master_audio_30s.wav \
-            -c:v libx264 -preset medium -crf 18 -pix_fmt yuv420p \
+            -c:v libx264 -preset fast -crf 18 -pix_fmt yuv420p \
             -c:a aac -b:a 192k -shortest -movflags +faststart \
             final_output/what_if_blender_eevee_30s_1080p.mp4
           ffmpeg -y -i final_output/what_if_blender_eevee_30s_1080p.mp4 \
@@ -114,3 +115,4 @@ jobs:
           name: FINAL-Blender-EEVEE-30s-Video
           path: final_output/
           retention-days: 14
+          
