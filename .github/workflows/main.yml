@@ -24,7 +24,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Auto-Unzip & Auto-Patch Blender 3.6 Shader Fix
+      - name: Auto-Unzip & Auto-Patch Shader Fix
         run: |
           if [ ! -f "scripts/render_eevee_chunk.py" ]; then
             ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1)
@@ -49,26 +49,13 @@ jobs:
                .replace('scene.render.filepath = os.path.join(args.out, f"f_{f:04d}.png")', 'scene.render.filepath = os.path.abspath(os.path.join(args.out, f"f_{f:04d}.png"))')
           )
           p.write_text(s, encoding="utf-8")
-          print("Patched render_eevee_chunk.py cleanly!")
           EOF
 
-      - name: Install Blender 3.6 LTS & Mesa Software OpenGL
-        env:
-          CHUNK_ID: ${{ matrix.chunk }}
+      - name: Install Blender & Mesa OpenGL (Zero Rate-Limit)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq \
-            xvfb xauth libgl1-mesa-dri libglx-mesa0 libegl1 \
-            libgl1 libglu1-mesa libxi6 libxxf86vm1 libxfixes3 libxrender1 \
-            libxkbcommon0 libsm6 libice6 libfontconfig1 wget xz-utils
-          if [ ! -d "/opt/blender" ]; then
-            sleep $((CHUNK_ID % 6))
-            wget -q --tries=5 --waitretry=5 --retry-connrefused \
-              https://download.blender.org/release/Blender3.6/blender-3.6.23-linux-x64.tar.xz -O /tmp/blender.tar.xz
-            sudo mkdir -p /opt/blender
-            sudo tar -xf /tmp/blender.tar.xz -C /opt/blender --strip-components=1
-            rm -f /tmp/blender.tar.xz
-          fi
+          sudo apt-get install -y -qq blender xvfb xauth libgl1-mesa-dri libglx-mesa0 libegl1
+          blender --version
 
       - name: Render 36-Frame 3D Chunk in Blender EEVEE
         env:
@@ -83,11 +70,10 @@ jobs:
           mkdir -p out_frames
           START_F=$((CHUNK_ID * 36))
           END_F=$((START_F + 35))
-          echo "Chunk $CHUNK_ID: frames $START_F..$END_F ($RES_MODE @ $SAMPLES samples)"
           xvfb-run -a -s "-screen 0 1920x1080x24 +extension GLX +render -noreset" \
-            /opt/blender/blender --background --python-exit-code 1 --python scripts/render_eevee_chunk.py -- \
+            blender --background --python-exit-code 1 --python scripts/render_eevee_chunk.py -- \
             --start "$START_F" --end "$END_F" --samples "$SAMPLES" --res "$RES_MODE" --out out_frames
-          ls -lh out_frames/ | head -n 10
+          ls -lh out_frames/ | head -n 5
 
       - name: Upload Rendered Frame Chunk
         uses: actions/upload-artifact@v4
